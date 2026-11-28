@@ -1,4 +1,5 @@
 #include "download.h"
+#include "../notification/notification_common.h"
 #include "main.h"
 
 #include <euicc/es10a.h>
@@ -318,6 +319,45 @@ static int applet_main(int argc, char **argv) {
     }
 
     jprint_success(build_download_result_json(&download_result));
+
+    /* SGP.22 v2.2 §3.1.3.3 steps 7-12 (spec-lab E6-F2): after a successful
+     * install, the LPA SHALL deliver the Profile Installation Result —
+     * ES9+.HandleNotification, then ES10b.RemoveNotificationFromList once
+     * the SM-DP+ has acknowledged. The pair was previously reachable only
+     * via the separate "notification process" command. */
+    {
+        _cleanup_es10b_notification_metadata_list_ struct es10b_notification_metadata_list *notifications = NULL,
+                                                                                                   *rptr = NULL;
+        jprint_progress("es10b_list_notification", smdp);
+        if (es10b_list_notification(&euicc_ctx, &notifications) == 0) {
+            rptr = notifications;
+            while (rptr) {
+                _cleanup_(es10b_pending_notification_free) struct es10b_pending_notification notification = {0};
+                char str_seq[11];
+                int keep = 0;
+                snprintf(str_seq, sizeof(str_seq), "%u", (uint32_t)rptr->seqNumber);
+
+                if (es10b_retrieve_notifications_list(&euicc_ctx, &notification, rptr->seqNumber) == 0 &&
+                    notification.notificationAddress) {
+                    char *addr = notification_strstrip(notification.notificationAddress);
+                    if (addr && *addr) {
+                        const char *saved = euicc_ctx.http.server_address;
+                        euicc_ctx.http.server_address = addr;
+                        if (es9p_handle_notification(&euicc_ctx, notification.b64_PendingNotification) == 0) {
+                            if (es10b_remove_notification_from_list(&euicc_ctx, rptr->seqNumber) == 0) {
+                                keep = 1; /* delivered + removed */
+                            }
+                        }
+                        euicc_ctx.http.server_address = saved;
+                    }
+                }
+                if (!keep) {
+                    fprintf(stderr, "notification %s not delivered (will remain on the card; process manually)\n", str_seq);
+                }
+                rptr = rptr->next;
+            }
+        }
+    }
 
     fret = 0;
     goto exit;
