@@ -324,8 +324,21 @@ static int applet_main(int argc, char **argv) {
 
 err:
     fret = -1;
-    jprint_progress("es10b_cancel_session", smdp);
-    es10b_cancel_session(&euicc_ctx, ES10B_CANCEL_SESSION_REASON_ENDUSERREJECTION);
+    /* SGP.22 v2.2 §3.1.3.1 steps 8-10 + Table 33 (spec-lab E5-F1): the
+     * cancel REASON SHALL carry the failure class — endUserRejection(0)
+     * only for the user's own rejection, loadBppExecutionError(5) when
+     * the BPP install failed, undefinedReason(127) for any other error.
+     * The old code sent 0 for every failure. */
+    {
+        enum es10b_cancel_session_reason reason = ES10B_CANCEL_SESSION_REASON_UNDEFINED;
+        if (cancelled) {
+            reason = ES10B_CANCEL_SESSION_REASON_ENDUSERREJECTION;
+        } else if (error_function_name && strcmp(error_function_name, "es10b_load_bound_profile_package") == 0) {
+            reason = ES10B_CANCEL_SESSION_REASON_LOADBPPEXECUTIONERROR;
+        }
+        jprint_progress("es10b_cancel_session", smdp);
+        es10b_cancel_session(&euicc_ctx, reason);
+    }
     jprint_progress("es9p_cancel_session", smdp);
     es9p_cancel_session(&euicc_ctx);
     if (!cancelled) {
