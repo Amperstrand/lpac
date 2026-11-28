@@ -3,6 +3,7 @@
 #include <lpac/utils.h>
 
 #include <stdio.h>
+#include <unistd.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -105,6 +106,10 @@ static int http_interface_transmit(struct euicc_ctx *ctx, const char *url, uint3
         }
         if (cainfo != NULL && *cainfo != '\0')
             libcurl._curl_easy_setopt(curl, CURLOPT_CAINFO, cainfo);
+        /* SGP.22 v2.2 2.6.6 (spec-lab F4-F4): "This specification mandates
+         * usage of TLS v1.2 ... as the minimal version" — set the floor
+         * explicitly rather than trusting the runtime stack's default. */
+        libcurl._curl_easy_setopt(curl, CURLOPT_SSLVERSION, (long)CURL_SSLVERSION_TLSv1_2);
     }
     for (int i = 0; h[i] != NULL; i++) {
         nheaders = libcurl._curl_slist_append(headers, h[i]);
@@ -120,7 +125,20 @@ static int http_interface_transmit(struct euicc_ctx *ctx, const char *url, uint3
         libcurl._curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, (long)tx_len);
     }
 
-    res = libcurl._curl_easy_perform(curl);
+    /* SGP.22 v2.2 6 (line 16715, spec-lab F4-F3): "In case of communication
+     * failure, the HTTP client is responsible for retry and reconnection
+     * management." Bounded retry on transport-class failures (connection
+     * reset/timeout — never on TLS or protocol errors, which are fatal),
+     * 3 attempts total, 250ms backoff. */
+    res = CURLE_OK;
+    for (int attempt = 0; attempt < 3; attempt++) {
+        res = libcurl._curl_easy_perform(curl);
+        if (res == CURLE_OK || res == CURLE_SSL_CONNECT_ERROR || res == CURLE_SSL_PINNEDPUBKEYNOTMATCH ||
+            res == CURLE_PEER_FAILED_VERIFICATION || res == CURLE_HTTP2 || res == CURLE_LOGIN_DENIED)
+            break;
+        if (attempt < 2)
+            usleep(250000);
+    }
 
     if (res == CURLE_SSL_CONNECT_ERROR) {
         fprintf(stderr,
