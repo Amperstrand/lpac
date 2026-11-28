@@ -234,9 +234,17 @@ int es8p_metadata_parse(struct es8p_metadata **stru_metadata, const char *b64_Me
                 goto err;
             }
             break;
+        case 0x99:
+            /* ProfilePolicyRules (PprIds): SGP.22 2.4.12 + 3.1.3 steps 7a-8.
+             * Store the raw bits; the download flow evaluates them (the
+             * spec-lab E6-F3 finding: the tag was seen and discarded). */
+            if (n_iter.length > 0 && n_iter.length <= sizeof(p->pprIds)) {
+                memset(p->pprIds, 0, sizeof(p->pprIds));
+                memcpy(p->pprIds, n_iter.value, n_iter.length);
+            }
+            break;
         case 0xB6:
         case 0xB7:
-        case 0x99:
             euicc_apdu_unhandled_tag_print(NULL, &n_iter); // Assuming logging is not needed here
             break;
         }

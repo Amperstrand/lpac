@@ -10,6 +10,9 @@ struct es8p_metadata {
     enum es10c_icon_type iconType;
     char *icon;
     enum es10c_profile_class profileClass;
+    uint8_t pprIds[2];   /* tag '99' ProfilePolicyRules — PprIds (BIT STRING, 2
+                            content octets): bit 0 of octet 0 = PPR1 etc. Zero
+                            length or absent = no PPRs. */
     struct {
         char **profileManagementOperation;
         char *notificationAddress;

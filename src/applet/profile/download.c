@@ -258,6 +258,50 @@ static int applet_main(int argc, char **argv) {
             goto err;
         }
 
+        /* SGP.22 v2.2 3.1.3 steps 7a-7c + step 8 (spec-lab E6-F3): the PPR
+         * regime. PPR1 + an installed operational profile → download
+         * rejection (pprNotAllowed). Other PPRs → fetch the RAT; the
+         * un-modelable consent arm degrades to an explicit operator prompt
+         * (this is an operator CLI, not an end-user LUI). */
+        if (profile_metadata->pprIds[0] != 0 || profile_metadata->pprIds[1] != 0) {
+            int ppr1 = (profile_metadata->pprIds[0] & 0x80) != 0; /* first bit of PprIds */
+            if (ppr1) {
+                struct es10c_profile_info_list *installed = NULL;
+                int operational_installed = 0;
+                if (es10c_get_profiles_info(&euicc_ctx, &installed) == 0) {
+                    for (struct es10c_profile_info_list *q = installed; q; q = q->next) {
+                        if (q->profileClass == ES10C_PROFILE_CLASS_OPERATIONAL) {
+                            operational_installed = 1;
+                            break;
+                        }
+                    }
+                    es10c_profile_info_list_free_all(installed);
+                }
+                if (operational_installed) {
+                    error_function_name = "ppr_not_allowed";
+                    error_detail = strdup("PPR1 with an installed operational profile (SGP.22 3.1.3 step 7c)");
+                    goto err;
+                }
+            }
+            /* step 7b: fetch the RAT (the policy table) for the record */
+            {
+                struct es10b_rat *rat = NULL;
+                if (es10b_get_rat(&euicc_ctx, &rat) == 0 && rat) {
+                    fprintf(stderr, "PPR present (pprIds=%02X%02X); the card's Rules Authorisation Table governs them\n",
+                            profile_metadata->pprIds[0], profile_metadata->pprIds[1]);
+                }
+            }
+            printf("Install this profile with its Policy Rules? [y/N] ");
+            fflush(stdout);
+            int c = getchar();
+            if (c != 'y' && c != 'Y') {
+                error_function_name = "cancelled";
+                error_detail = NULL;
+                cancelled = 1;
+                goto err;
+            }
+        }
+
         jmetadata = cJSON_CreateObject();
 
         cJSON_AddStringOrNullToObject(jmetadata, "iccid", profile_metadata->iccid);
