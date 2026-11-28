@@ -52,6 +52,12 @@ we can:
 | #12 | mid-stream transport error discards accumulated response (early PIR from failed BPP install lost) | SGP.22 v2.2 §2.5.6 + estkme-group#474 fix-2 |
 | (conwrt #866) | unknown,unknown conflates unmapped-error with parse-failure | SGP.22 v2.2 §2.5.6 ErrorResult surfacing |
 
+## Build-script note (recurring)
+
+`build-lpac-openwrt-25.12.sh` checks out `LPAC_REF` **detached** — after any
+build, `git checkout aiexperimentalslop && git merge --ff-only <build-sha>`
+before pushing, or commits land on no branch (bit us twice on 2026-11-28).
+
 ## External etiquette (hard rule)
 
 **Never interact with repositories outside the Amperstrand organization.**
