@@ -17,7 +17,7 @@
 #include <string.h>
 #include <unistd.h>
 
-static const char *opt_string = "s:m:i:c:a:ph?";
+static const char *opt_string = "s:m:i:c:a:b:ph?";
 
 static volatile int cancelled = 0;
 
@@ -103,6 +103,7 @@ static int applet_main(int argc, char **argv) {
     char *imei = NULL;
     char *confirmation_code = NULL;
     char *activation_code = NULL;
+    char *bpp_file = NULL;
     int interactive_preview = 0;
 
     _cleanup_(es10a_euicc_configured_addresses_free) struct es10a_euicc_configured_addresses configured_addresses = {0};
@@ -131,6 +132,9 @@ static int applet_main(int argc, char **argv) {
             if (strncasecmp(activation_code, "LPA:", 4) == 0)
                 activation_code += 4; // ignore uri scheme
             break;
+        case 'b':
+            bpp_file = strdup(optarg);
+            break;
         case 'p':
             interactive_preview = 1;
             break;
@@ -142,6 +146,9 @@ static int applet_main(int argc, char **argv) {
             printf("\t -i IMEI\n");
             printf("\t -c Confirmation Code (Password)\n");
             printf("\t -a Activation Code (e.g: 'LPA:***')\n");
+            printf("\t -b Bound Profile Package file (base64 or raw JSON ES9+ response)\n");
+            printf("\t    Loads a CAPTURED package directly and skips ES9+ entirely.\n");
+            printf("\t    Reproduces a load-stage failure offline, with no DP and no order.\n");
             printf("\t -p Interactive preview profile\n");
             printf("\t -h This help info\n");
             return -1;
@@ -192,6 +199,89 @@ static int applet_main(int argc, char **argv) {
             }
             index++;
         }
+    }
+
+    /* Offline load stage: load a CAPTURED BoundProfilePackage straight into the
+     * card. Every step of the load is local (ES10b store-data over APDU), so a
+     * load failure is reproducible with no SM-DP+, no network and no live
+     * download order — which is the only way to debug it after an order has
+     * been cancelled at the DP. (Ported from conwrt
+     * patches/lpac/0001-offline-bpp-replay.patch, #890/#896.) */
+    if (bpp_file != NULL) {
+        FILE *fh = fopen(bpp_file, "rb");
+        char *blob = NULL;
+        long blob_len;
+        const char *b64;
+
+        if (fh == NULL) {
+            error_function_name = "bpp_file";
+            error_detail = strdup("cannot open");
+            goto err;
+        }
+        if (fseek(fh, 0, SEEK_END) != 0 || (blob_len = ftell(fh)) < 0 || fseek(fh, 0, SEEK_SET) != 0) {
+            fclose(fh);
+            error_function_name = "bpp_file";
+            error_detail = strdup("cannot size");
+            goto err;
+        }
+        blob = malloc((size_t)blob_len + 1);
+        if (blob == NULL || fread(blob, 1, (size_t)blob_len, fh) != (size_t)blob_len) {
+            fclose(fh);
+            free(blob);
+            error_function_name = "bpp_file";
+            error_detail = strdup("cannot read");
+            goto err;
+        }
+        fclose(fh);
+        blob[blob_len] = '\0';
+
+        /* Accept either a bare base64 "boundProfilePackage" body or the whole
+         * ES9+ JSON response captured by the relay. */
+        b64 = strstr(blob, "\"boundProfilePackage\"");
+        if (b64 != NULL) {
+            b64 = strchr(b64, ':');
+            if (b64 != NULL) {
+                b64++;
+                while (*b64 == ' ' || *b64 == '\t' || *b64 == '\r' || *b64 == '\n')
+                    b64++;
+                if (*b64 == '"') {
+                    const char *end;
+                    b64++;
+                    end = strchr(b64, '"');
+                    if (end != NULL)
+                        *(char *)end = '\0';
+                }
+            }
+        } else {
+            char *p = blob;
+            while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n')
+                p++;
+            b64 = p;
+        }
+        if (b64 == NULL || strlen(b64) == 0) {
+            free(blob);
+            error_function_name = "bpp_file";
+            error_detail = strdup("no boundProfilePackage found");
+            goto err;
+        }
+
+        jprint_progress("es10b_load_bound_profile_package", NULL);
+        if (es10b_load_bound_profile_package_r(&euicc_ctx, &download_result, b64)) {
+            jprint_progress_obj("es10b_load_bound_profile_package:result", build_download_result_json(&download_result));
+            {
+                char buffer[256];
+                snprintf(buffer, sizeof(buffer), "%s,%s",
+                         euicc_bppcommandid2str(download_result.bppCommandId), euicc_errorreason2str(download_result.errorReason));
+                error_function_name = "es10b_load_bound_profile_package";
+                error_detail = strdup(buffer);
+            }
+            free(blob);
+            goto err;
+        }
+        free(blob);
+        jprint_success(build_download_result_json(&download_result));
+        fret = 0;
+        goto exit;
     }
 
     if (smdp == NULL) {
@@ -324,10 +414,21 @@ static int applet_main(int argc, char **argv) {
 
 err:
     fret = -1;
-    jprint_progress("es10b_cancel_session", smdp);
-    es10b_cancel_session(&euicc_ctx, ES10B_CANCEL_SESSION_REASON_ENDUSERREJECTION);
-    jprint_progress("es9p_cancel_session", smdp);
-    es9p_cancel_session(&euicc_ctx);
+    /* Only the USER's own rejection cancels the DP order: SGP.22 cancelSession
+     * is TERMINAL for the matching ID. A tooling/transport failure must NOT
+     * destroy the order — the DP session times out server-side and the order
+     * survives the retry window. (Incident: conwrt #896 — a load failure
+     * auto-cancelled a paid order before the card ever saw the BPP.) */
+    if (cancelled && bpp_file == NULL) {
+        jprint_progress("es10b_cancel_session", smdp);
+        es10b_cancel_session(&euicc_ctx, ES10B_CANCEL_SESSION_REASON_ENDUSERREJECTION);
+        jprint_progress("es9p_cancel_session", smdp);
+        es9p_cancel_session(&euicc_ctx);
+    } else {
+        /* Offline replay has no session; an error path must not destroy the
+         * order (SGP.22 cancelSession is terminal for the matching ID). */
+        jprint_progress("no_cancel_on_error_order_preserved", smdp);
+    }
     if (!cancelled) {
         jprint_error(error_function_name, error_detail);
     } else {
