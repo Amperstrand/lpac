@@ -38,7 +38,7 @@ we can:
 | TLS verification ON by default | hardware-proven | `LPAC_HTTP_SSL_VERIFY=0` opts out; `LPAC_HTTP_CURL_CAINFO` for trust store |
 | `LPAC_APDU_AT_TIMEOUT_MS` override | logic-tested, hardware-pending | Raises per-APDU deadline for BPP installs on tired cards |
 | `LPAC_DEBUG_ES10B=1` hex-dump | deployed (Felix proved on hardware) | Dumps raw card response before DER parsing — diagnoses "unknown,unknown" failures |
-| Default MSS 120→250 (PR #11) | deployed + mechanism-proven on bench NR7101 | SGP.22 §2.5.5: initial SBPP segment (typically 183 B) must fit one APDU; 120 split it → invalidSignature → "unknown,unknown" (estkme-group#474). 250 not 255: Windows PC/SC uint8 total-length truncation (estkme-group#473). Upstream candidate when owner decides |
+| Default MSS **255** (the convergence branch's value; upstream PR #480 carries 250) | deployed + e2e-proven (the 7.8 kB production BPP install) + disassembly-confirmed | SGP.22 §2.5.5: initial SBPP segment (typically 183 B) must fit one APDU; 120 split it → invalidSignature → "unknown,unknown" (estkme-group#474). The fork's default 255 = the spec's own block boundary, proven on AT/CSIM; `LPAC_CUSTOM_ES10X_MSS` overrides (250 for PC/SC per estkme-group#473). Upstream draft #480 submitted (250, portable) |
 | PIR delivery after install (E6-F2) | implemented, spec-lab-evidenced | download.c processes the pending notifications post-install (§3.1.3.3 steps 7-12) |
 | PPR regime (E6-F3) | implemented, spec-lab-evidenced | es8p parses tag-'99' PprIds; the download flow: PPR1+operational-installed → reject; PPR present → RAT + consent |
 | CancelSession reason map (E5-F1) | implemented, spec-lab-evidenced | the failure class carries (user 0 / BPP-install 5 / other 127) per Table 33 |
@@ -46,7 +46,9 @@ we can:
 | TLS 1.2 floor + bounded retry (F4) | implemented, spec-lab-evidenced | CURLOPT_SSLVERSION TLSv1_2 + the 3-attempt transport retry |
 | Provisioning-profile gate (D2-F1) | implemented, spec-lab-evidenced | list hides them (--all shows); enable/disable/delete/nickname refuse without --force — SGP.22 3.2.4/2.4.5.2 |
 | CLA channel coding (A1-F1) | implemented, spec-lab-evidenced | channels 4-19 use the ISO 7816-4 5.4.1 further CLA (0xC0-0xCF family, Table 47's full set) — the wwand sim.uc reference coding |
-| IMEI Octet8 nibble exception (5f9ae28) | implemented, spec-lab-evidenced (E4-F1) | `euicc_hexutil_imei2bin()` — the §5.7.13 line-8674 IMEI exception (check digit high, F low); ICCID callers stay plain TBCD |
+| IMEI Octet8 nibble exception (5f9ae28) | implemented, spec-lab-evidenced (E4-F1); upstream draft #481 | `euicc_hexutil_imei2bin()` — the §5.7.13 line-8674 IMEI exception (check digit high, F low); ICCID callers stay plain TBCD |
+| **No-cancel-on-error (b8f921b, merged in)** | live-proven (the refusal runs) | Only the user's own rejection cancels the DP order — tooling failures preserve it (the conwrt #896 lesson: upstream's auto-cancel terminal-kills paid orders) |
+| **`-b FILE` offline BPP replay (b8f921b, merged in)** | transfer-diagnostic only | For debugging the load stage without a DP session; a captured BPP is bound to its session — replay invites 6985 by construction |
 | `--help` before euicc_init | deployed on bench unit | `lpac chip --help` no longer touches the card |
 | AT-only static ELF build | hardware-proven | Single binary, libc-only NEEDED — for /overlay-constrained targets |
 
