@@ -12,8 +12,7 @@
 static int id_match(const struct es10c_profile_info_list *p, const char *id) {
     if (!id || !p)
         return 0;
-    return (p->iccid && strcmp(p->iccid, id) == 0) ||
-           (p->isdpAid && strcmp(p->isdpAid, id) == 0);
+    return strcmp(p->iccid, id) == 0 || strcmp(p->isdpAid, id) == 0;
 }
 
 int profile_class_check(const char *id, int allow_force, const char **class_out) {
