@@ -103,7 +103,7 @@ static int apdu_interface_logic_channel_open(struct euicc_ctx *ctx, const uint8_
     _cleanup_free_ char *aid_hex = malloc(aid_len * 2 + 1);
     euicc_hexutil_bin2hex(aid_hex, aid_len * 2 + 1, aid, aid_len);
 
-    for (int index = 0; index < AT_MAX_LOGICAL_CHANNELS; index++) {
+    for (int index = 0; index <= AT_MAX_LOGICAL_CHANNELS; index++) {
         if (channels[index] == NULL)
             continue;
         at_emit_command(userdata, "AT+CCHC=%s", channels[index]);

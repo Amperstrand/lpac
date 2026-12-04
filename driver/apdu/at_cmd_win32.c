@@ -194,7 +194,7 @@ int at_setup_userdata(struct at_userdata **userdata) {
     if ((*userdata)->at_cmd_buffer == NULL)
         goto err;
     (*userdata)->at_read_buffer_len = 0;
-    (*userdata)->channels = calloc(AT_MAX_LOGICAL_CHANNELS, sizeof(char *));
+    (*userdata)->channels = calloc(AT_MAX_LOGICAL_CHANNELS + 1, sizeof(char *));
     if ((*userdata)->channels == NULL)
         goto err;
 
@@ -213,7 +213,7 @@ void at_cleanup_userdata(struct at_userdata **userdata) {
     at_device_close(*userdata);
 
     if ((*userdata)->channels) {
-        for (int index = 0; index < AT_MAX_LOGICAL_CHANNELS; index++) {
+        for (int index = 0; index <= AT_MAX_LOGICAL_CHANNELS; index++) {
             free((*userdata)->channels[index]);
         }
         free((*userdata)->channels);
