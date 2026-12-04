@@ -3,7 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 
-static void applet_usage(const char *selfname, const struct applet_entry **entries) {
+void applet_usage(const char *selfname, const struct applet_entry **entries) {
     const struct applet_entry *entry;
 
     printf("Usage: %s <", selfname);
