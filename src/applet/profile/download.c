@@ -19,6 +19,8 @@
 
 static const char *opt_string = "s:m:i:c:a:ph?";
 
+#define ENV_NO_CANCEL_ON_ERROR "LPAC_PROFILE_DOWNLOAD_NO_CANCEL_ON_ERROR"
+
 static volatile int cancelled = 0;
 
 #define CANCELPOINT() \
@@ -324,10 +326,18 @@ static int applet_main(int argc, char **argv) {
 
 err:
     fret = -1;
-    jprint_progress("es10b_cancel_session", smdp);
-    es10b_cancel_session(&euicc_ctx, ES10B_CANCEL_SESSION_REASON_ENDUSERREJECTION);
-    jprint_progress("es9p_cancel_session", smdp);
-    es9p_cancel_session(&euicc_ctx);
+    // SGP.22 v2.2 section 5.7.14: endUserRejection is a terminal reason, it terminates the download order.
+    if (cancelled || !getenv_or_default(ENV_NO_CANCEL_ON_ERROR, (bool)false)) {
+        jprint_progress("es10b_cancel_session", smdp);
+        es10b_cancel_session(&euicc_ctx, ES10B_CANCEL_SESSION_REASON_ENDUSERREJECTION);
+        jprint_progress("es9p_cancel_session", smdp);
+        es9p_cancel_session(&euicc_ctx);
+    } else {
+        jprint_progress("order_not_cancelled",
+                        "LPAC_PROFILE_DOWNLOAD_NO_CANCEL_ON_ERROR is set and this is not a user abort: no "
+                        "cancelSession is sent, the download order was NOT cancelled on the SM-DP+ and stays pending "
+                        "there until it expires");
+    }
     if (!cancelled) {
         jprint_error(error_function_name, error_detail);
     } else {

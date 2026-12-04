@@ -17,6 +17,10 @@
   SM-DP+/SM-DS server with, instead of the system trust store, e.g. the GSMA CI certificates from
   <https://euicc-manual.osmocom.org/docs/pki/ci/bundle.pem> (`curl` and `winhttp` backends). \
   ([string](backends/types.md#string-type), default: unset)
+- `LPAC_PROFILE_DOWNLOAD_NO_CANCEL_ON_ERROR`: keep the download order on the SM-DP+ when `lpac profile download`
+  fails for a reason other than a user abort (SIGINT, or rejecting the interactive preview): no `cancelSession` is
+  sent, and the order stays pending on the SM-DP+ until it expires. A user abort still cancels it. \
+  ([boolean](backends/types.md#boolean-type), default: `false`)
 
 ## Backends
 

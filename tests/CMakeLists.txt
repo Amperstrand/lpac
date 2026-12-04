@@ -5,9 +5,9 @@ if (NOT LPAC_BUILD_LIBEUICC_ONLY)
     target_compile_options(lpac-utils-tests PRIVATE -Wall -Wextra -Wconversion)
     target_link_libraries(lpac-utils-tests PRIVATE lpac-utils Criterion::Criterion)
 
-    add_executable(lpac-tests applet_test.c)
+    add_executable(lpac-tests applet_test.c profile_download_test.c)
     target_compile_options(lpac-tests PRIVATE -Wall -Wextra -Wconversion)
-    target_link_libraries(lpac-tests PRIVATE lpac-lib lpac-internal Criterion::Criterion)
+    target_link_libraries(lpac-tests PRIVATE lpac-lib lpac-internal euicc cjson-ext Criterion::Criterion)
 
     add_test(NAME lpac-utils-tests COMMAND lpac-utils-tests)
     add_test(NAME lpac-tests COMMAND lpac-tests)
