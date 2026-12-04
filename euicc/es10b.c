@@ -162,6 +162,97 @@ exit:
     return fret;
 }
 
+/* Best-effort parse of a ProfileInstallationResult that arrived before the
+ * transport failed. Fills seqNumber/iccid/bppCommandId/errorReason so the
+ * caller reports a real card error instead of `unknown,unknown`. Returns 0 if
+ * a PIR was recovered. Deliberately total: any parse failure leaves the
+ * result untouched rather than corrupting it. */
+int es10x_parse_pir_on_error(struct es10b_load_bound_profile_package_result *result,
+                             const uint8_t *respbuf, unsigned resplen) {
+    struct euicc_derutil_node tmpnode;
+    struct euicc_derutil_node n_meta, n_seq, n_iccid, n_final;
+
+    if (euicc_derutil_unpack_find_tag(&tmpnode, 0xBF37, respbuf, resplen) < 0) {
+        return -1; /* no PIR in the accumulated bytes */
+    }
+    if (euicc_derutil_unpack_find_tag(&tmpnode, 0xBF27, tmpnode.value, tmpnode.length) < 0) {
+        return -1;
+    }
+    if (euicc_derutil_unpack_find_tag(&n_meta, 0xBF2F, tmpnode.value, tmpnode.length) < 0) {
+        return -1;
+    }
+    if (euicc_derutil_unpack_find_tag(&tmpnode, 0xA2, tmpnode.value, tmpnode.length) < 0) {
+        return -1;
+    }
+    if (euicc_derutil_unpack_first(&n_final, tmpnode.value, tmpnode.length) < 0) {
+        return -1;
+    }
+
+    if (euicc_derutil_unpack_find_tag(&n_seq, 0x80, n_meta.value, n_meta.length) == 0) {
+        result->seqNumber =
+            euicc_derutil_convert_bin2long(n_seq.value, n_seq.length);
+    }
+    if (euicc_derutil_unpack_find_tag(&n_iccid, 0x5A, n_meta.value, n_meta.length) == 0) {
+        result->iccid = malloc((n_iccid.length * 2) + 1);
+        if (result->iccid &&
+            euicc_hexutil_bin2gsmbcd(result->iccid, (n_iccid.length * 2) + 1,
+                                     n_iccid.value, n_iccid.length) < 0) {
+            free(result->iccid);
+            result->iccid = NULL;
+        }
+    }
+
+    /* Only the error branch matters here: we are on a failure path. */
+    if (n_final.tag != 0xA1) {
+        return 0;
+    }
+    tmpnode.self.ptr = n_final.value;
+    tmpnode.self.length = 0;
+    while (euicc_derutil_unpack_next(&tmpnode, &tmpnode, n_final.value, n_final.length) == 0) {
+        long v;
+        if (tmpnode.tag == 0x80) {
+            v = euicc_derutil_convert_bin2long(tmpnode.value, tmpnode.length);
+            switch (v) {
+            case ES10B_BPP_COMMAND_ID_INITIALISE_SECURE_CHANNEL:
+            case ES10B_BPP_COMMAND_ID_CONFIGURE_ISDP:
+            case ES10B_BPP_COMMAND_ID_STORE_METADATA:
+            case ES10B_BPP_COMMAND_ID_STORE_METADATA2:
+            case ES10B_BPP_COMMAND_ID_REPLACE_SESSION_KEYS:
+            case ES10B_BPP_COMMAND_ID_LOAD_PROFILE_ELEMENTS:
+                result->bppCommandId = v;
+                break;
+            default:
+                break;
+            }
+        } else if (tmpnode.tag == 0x81) {
+            v = euicc_derutil_convert_bin2long(tmpnode.value, tmpnode.length);
+            switch (v) {
+            case ES10B_ERROR_REASON_INCORRECT_INPUT_VALUES:
+            case ES10B_ERROR_REASON_INVALID_SIGNATURE:
+            case ES10B_ERROR_REASON_INVALID_TRANSACTION_ID:
+            case ES10B_ERROR_REASON_UNSUPPORTED_CRT_VALUES:
+            case ES10B_ERROR_REASON_UNSUPPORTED_REMOTE_OPERATION_TYPE:
+            case ES10B_ERROR_REASON_UNSUPPORTED_PROFILE_CLASS:
+            case ES10B_ERROR_REASON_SCP03T_STRUCTURE_ERROR:
+            case ES10B_ERROR_REASON_SCP03T_SECURITY_ERROR:
+            case ES10B_ERROR_REASON_INSTALL_FAILED_DUE_TO_ICCID_ALREADY_EXISTS_ON_EUICC:
+            case ES10B_ERROR_REASON_INSTALL_FAILED_DUE_TO_INSUFFICIENT_MEMORY_FOR_PROFILE:
+            case ES10B_ERROR_REASON_INSTALL_FAILED_DUE_TO_INTERRUPTION:
+            case ES10B_ERROR_REASON_INSTALL_FAILED_DUE_TO_PE_PROCESSING_ERROR:
+            case ES10B_ERROR_REASON_INSTALL_FAILED_DUE_TO_DATA_MISMATCH:
+            case ES10B_ERROR_REASON_TEST_PROFILE_INSTALL_FAILED_DUE_TO_INVALID_NAA_KEY:
+            case ES10B_ERROR_REASON_PPR_NOT_ALLOWED:
+            case ES10B_ERROR_REASON_INSTALL_FAILED_DUE_TO_UNKNOWN_ERROR:
+                result->errorReason = v;
+                break;
+            default:
+                break;
+            }
+        }
+    }
+    return 0;
+}
+
 static int es10b_load_bound_profile_package_tx(struct euicc_ctx *ctx,
                                                struct es10b_load_bound_profile_package_result *result,
                                                const uint8_t *reqbuf, int reqbuf_len) {
@@ -174,7 +265,15 @@ static int es10b_load_bound_profile_package_tx(struct euicc_ctx *ctx,
     result->errorReason = ES10B_ERROR_REASON_UNDEFINED;
     result->iccid = NULL;
 
+    /* On a transport error the accumulated response may still hold a valid
+     * ProfileInstallationResult: SGP.22 v2.2 2.5.6 says the eUICC creates the
+     * PIR right after the first BPP TLV that errors, so a PIR can precede a
+     * later fragment's transport failure. Parse whatever we have before
+     * giving up, or the real card error is reported as `unknown,unknown`. */
     if (es10x_command(ctx, &respbuf, &resplen, reqbuf, reqbuf_len) < 0) {
+        if (respbuf != NULL && resplen > 0) {
+            es10x_parse_pir_on_error(result, respbuf, resplen);
+        }
         goto err;
     }
 
