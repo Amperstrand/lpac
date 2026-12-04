@@ -49,7 +49,7 @@ we can:
 | IMEI Octet8 nibble exception (5f9ae28) | implemented, spec-lab-evidenced (E4-F1); upstream draft #481 | `euicc_hexutil_imei2bin()` — the §5.7.13 line-8674 IMEI exception (check digit high, F low); ICCID callers stay plain TBCD |
 | **No-cancel-on-error (b8f921b, merged in)** | live-proven (the refusal runs) | Only the user's own rejection cancels the DP order — tooling failures preserve it (the conwrt #896 lesson: upstream's auto-cancel terminal-kills paid orders) |
 | **`-b FILE` offline BPP replay (b8f921b, merged in)** | transfer-diagnostic only | For debugging the load stage without a DP session; a captured BPP is bound to its session — replay invites 6985 by construction |
-| `--help` before euicc_init | deployed on bench unit | `lpac chip --help` no longer touches the card |
+| `--help` before euicc_init (7ea9513, on this line: `converge/no-cancel-plus-replay`; cherry-pick of 43559a2 from fix/help-no-card-init) + help after a subcommand name (53bcd50) | on the release line, not only on a bench unit; the first commit proven on a bench unit via fix/help-no-card-init; host A/B proven (at_csim, /dev/null) for both | `lpac --help`, `lpac <group> --help` / `-h` and every `lpac <group> <sub> --help` form (15 of 15) print usage and exit 0 with no card access; a real subcommand still initialises the card (`chip info`, `profile list`, `notification process` → euicc_init error with no device). The second commit is host-proven only — not yet run on a unit |
 | AT-only static ELF build | hardware-proven | Single binary, libc-only NEEDED — for /overlay-constrained targets |
 
 ## Open defects (spec-anchored, not yet fixed)
