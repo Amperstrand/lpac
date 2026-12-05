@@ -162,6 +162,161 @@ exit:
     return fret;
 }
 
+/* Best-effort parse of a ProfileInstallationResult that arrived before the
+ * transport failed. Fills seqNumber/iccid/bppCommandId/errorReason so the
+ * caller reports a real card error instead of `unknown,unknown`. Returns 0 if
+ * a PIR was recovered. Deliberately total: any parse failure leaves the
+ * result untouched rather than corrupting it. */
+/* Validate every TLV, including siblings find_tag would otherwise skip.
+ * Bound nesting and reject indefinite/oversized length encodings before using
+ * the shared DER decoder (which is intentionally permissive). */
+static int pir_validate_der(const uint8_t *buf, unsigned len, unsigned depth) {
+    if (depth > 16)
+        return -1;
+    while (len) {
+        struct euicc_derutil_node node;
+        unsigned taglen = (buf[0] & 0x1f) == 0x1f ? 2 : 1;
+        if (len <= taglen)
+            return -1;
+        unsigned n = buf[taglen];
+        if ((n & 0x80) && ((n & 0x7f) == 0 || (n & 0x7f) > 4))
+            return -1;
+        if (euicc_derutil_unpack_first(&node, buf, len) < 0)
+            return -1;
+        if ((buf[0] & 0x20) && pir_validate_der(node.value, node.length, depth + 1) < 0)
+            return -1;
+        buf += node.self.length;
+        len -= node.self.length;
+    }
+    return 0;
+}
+
+int es10x_parse_pir_on_error(struct es10b_load_bound_profile_package_result *result, const uint8_t *respbuf,
+                             unsigned resplen) {
+    struct es10b_load_bound_profile_package_result parsed = *result;
+    struct es10b_load_bound_profile_package_result *original = result;
+    struct euicc_derutil_node command, reason;
+    if (!respbuf || pir_validate_der(respbuf, resplen, 0) < 0)
+        return -1;
+    parsed.iccid = NULL;
+    parsed.bppCommandId = ES10B_BPP_COMMAND_ID_UNDEFINED;
+    parsed.errorReason = ES10B_ERROR_REASON_UNDEFINED;
+    result = &parsed;
+    struct euicc_derutil_node tmpnode;
+    struct euicc_derutil_node n_meta, n_seq, n_iccid, n_final;
+
+    if (euicc_derutil_unpack_find_tag(&tmpnode, 0xBF37, respbuf, resplen) < 0) {
+        return -1; /* no PIR in the accumulated bytes */
+    }
+    if (euicc_derutil_unpack_find_tag(&tmpnode, 0xBF27, tmpnode.value, tmpnode.length) < 0) {
+        return -1;
+    }
+    if (euicc_derutil_unpack_find_tag(&n_meta, 0xBF2F, tmpnode.value, tmpnode.length) < 0) {
+        return -1;
+    }
+    if (euicc_derutil_unpack_find_tag(&tmpnode, 0xA2, tmpnode.value, tmpnode.length) < 0) {
+        return -1;
+    }
+    if (euicc_derutil_unpack_first(&n_final, tmpnode.value, tmpnode.length) < 0) {
+        return -1;
+    }
+
+    /* Recovery only accepts a complete ErrorResult, never a partial success. */
+    if (n_final.tag != 0xA1 || n_final.self.length != tmpnode.length
+        || euicc_derutil_unpack_find_tag(&command, 0x80, n_final.value, n_final.length) < 0
+        || euicc_derutil_unpack_find_tag(&reason, 0x81, n_final.value, n_final.length) < 0 || command.length != 1
+        || reason.length != 1 || euicc_derutil_unpack_find_tag(&n_seq, 0x80, n_meta.value, n_meta.length) < 0
+        || n_seq.length == 0 || n_seq.length > sizeof(long) || (n_seq.value[0] & 0x80))
+        return -1;
+
+    /* Validate the ErrorResult field set BEFORE any allocation, so a rejection
+     * cannot leak the ICCID buffer allocated below. command/reason are
+     * singletons with a 1-byte value: an unchecked duplicate can carry an
+     * oversized value into the int converter (undefined behaviour) and can
+     * silently override the validated first field. */
+    {
+        struct euicc_derutil_node scan;
+        int seen_command = 0, seen_reason = 0, count = 0;
+        scan.self.ptr = n_final.value;
+        scan.self.length = 0;
+        while (euicc_derutil_unpack_next(&scan, &scan, n_final.value, n_final.length) == 0) {
+            if (scan.tag == 0x80) {
+                if (seen_command++ || scan.length != 1)
+                    return -1;
+            } else if (scan.tag == 0x81) {
+                if (seen_reason++ || scan.length != 1)
+                    return -1;
+            }
+            count++;
+        }
+        if (count == 0 || seen_command != 1 || seen_reason != 1)
+            return -1;
+    }
+    if (euicc_derutil_unpack_find_tag(&n_seq, 0x80, n_meta.value, n_meta.length) == 0) {
+        result->seqNumber = euicc_derutil_convert_bin2long(n_seq.value, n_seq.length);
+    }
+    if (euicc_derutil_unpack_find_tag(&n_iccid, 0x5A, n_meta.value, n_meta.length) == 0) {
+        if (n_iccid.length == 0 || n_iccid.length > 10)
+            return -1;
+        result->iccid = malloc((n_iccid.length * 2) + 1);
+        if (!result->iccid)
+            return -1;
+        if (result->iccid
+            && euicc_hexutil_bin2gsmbcd(result->iccid, (n_iccid.length * 2) + 1, n_iccid.value, n_iccid.length) < 0) {
+            free(result->iccid);
+            return -1;
+        }
+    }
+
+    tmpnode.self.ptr = n_final.value;
+    tmpnode.self.length = 0;
+    while (euicc_derutil_unpack_next(&tmpnode, &tmpnode, n_final.value, n_final.length) == 0) {
+        long v;
+        if (tmpnode.tag == 0x80) {
+            v = euicc_derutil_convert_bin2long(tmpnode.value, tmpnode.length);
+            switch (v) {
+            case ES10B_BPP_COMMAND_ID_INITIALISE_SECURE_CHANNEL:
+            case ES10B_BPP_COMMAND_ID_CONFIGURE_ISDP:
+            case ES10B_BPP_COMMAND_ID_STORE_METADATA:
+            case ES10B_BPP_COMMAND_ID_STORE_METADATA2:
+            case ES10B_BPP_COMMAND_ID_REPLACE_SESSION_KEYS:
+            case ES10B_BPP_COMMAND_ID_LOAD_PROFILE_ELEMENTS:
+                result->bppCommandId = v;
+                break;
+            default:
+                break;
+            }
+        } else if (tmpnode.tag == 0x81) {
+            v = euicc_derutil_convert_bin2long(tmpnode.value, tmpnode.length);
+            switch (v) {
+            case ES10B_ERROR_REASON_INCORRECT_INPUT_VALUES:
+            case ES10B_ERROR_REASON_INVALID_SIGNATURE:
+            case ES10B_ERROR_REASON_INVALID_TRANSACTION_ID:
+            case ES10B_ERROR_REASON_UNSUPPORTED_CRT_VALUES:
+            case ES10B_ERROR_REASON_UNSUPPORTED_REMOTE_OPERATION_TYPE:
+            case ES10B_ERROR_REASON_UNSUPPORTED_PROFILE_CLASS:
+            case ES10B_ERROR_REASON_SCP03T_STRUCTURE_ERROR:
+            case ES10B_ERROR_REASON_SCP03T_SECURITY_ERROR:
+            case ES10B_ERROR_REASON_INSTALL_FAILED_DUE_TO_ICCID_ALREADY_EXISTS_ON_EUICC:
+            case ES10B_ERROR_REASON_INSTALL_FAILED_DUE_TO_INSUFFICIENT_MEMORY_FOR_PROFILE:
+            case ES10B_ERROR_REASON_INSTALL_FAILED_DUE_TO_INTERRUPTION:
+            case ES10B_ERROR_REASON_INSTALL_FAILED_DUE_TO_PE_PROCESSING_ERROR:
+            case ES10B_ERROR_REASON_INSTALL_FAILED_DUE_TO_DATA_MISMATCH:
+            case ES10B_ERROR_REASON_TEST_PROFILE_INSTALL_FAILED_DUE_TO_INVALID_NAA_KEY:
+            case ES10B_ERROR_REASON_PPR_NOT_ALLOWED:
+            case ES10B_ERROR_REASON_INSTALL_FAILED_DUE_TO_UNKNOWN_ERROR:
+                result->errorReason = v;
+                break;
+            default:
+                break;
+            }
+        }
+    }
+    free(original->iccid);
+    *original = parsed;
+    return 0;
+}
+
 static int es10b_load_bound_profile_package_tx(struct euicc_ctx *ctx,
                                                struct es10b_load_bound_profile_package_result *result,
                                                const uint8_t *reqbuf, int reqbuf_len) {
@@ -174,7 +329,15 @@ static int es10b_load_bound_profile_package_tx(struct euicc_ctx *ctx,
     result->errorReason = ES10B_ERROR_REASON_UNDEFINED;
     result->iccid = NULL;
 
+    /* On a transport error the accumulated response may still hold a valid
+     * ProfileInstallationResult: SGP.22 v2.2 2.5.6 says the eUICC creates the
+     * PIR right after the first BPP TLV that errors, so a PIR can precede a
+     * later fragment's transport failure. Parse whatever we have before
+     * giving up, or the real card error is reported as `unknown,unknown`. */
     if (es10x_command(ctx, &respbuf, &resplen, reqbuf, reqbuf_len) < 0) {
+        if (respbuf != NULL && resplen > 0) {
+            es10x_parse_pir_on_error(result, respbuf, resplen);
+        }
         goto err;
     }
 
@@ -187,7 +350,8 @@ static int es10b_load_bound_profile_package_tx(struct euicc_ctx *ctx,
         for (unsigned i = 0; i < resplen && i < 256; i++) {
             fprintf(stderr, "%02X", respbuf[i]);
         }
-        if (resplen > 256) fprintf(stderr, "…(%u more)", resplen - 256);
+        if (resplen > 256)
+            fprintf(stderr, "…(%u more)", resplen - 256);
         fprintf(stderr, "\n");
     }
 

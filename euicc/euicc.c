@@ -45,6 +45,7 @@ static int es10x_transmit_iter(struct euicc_ctx *ctx, struct apdu_request *req, 
     do {
         if (response.length > 0) {
             if (callback(&response, userdata) < 0) {
+                euicc_apdu_response_free(&response);
                 return -1;
             }
         }
@@ -156,7 +157,15 @@ int es10x_command(struct euicc_ctx *ctx, uint8_t **resp, unsigned *resp_len, con
 
     ret = es10x_command_iter(ctx, der_req, req_len, iter_es10x_command, &ud);
     if (ret < 0) {
-        free(ud.resp);
+        /* SGP.22 v2.2 2.5.6: the eUICC SHALL create the Profile Installation
+         * Result "right after the first BPP's TLV executed with error". So a
+         * PIR can legitimately arrive BEFORE a later fragment fails on the
+         * transport. Handing the accumulated bytes back (instead of freeing
+         * them) lets the caller still parse that PIR — discarding them is what
+         * turns a real card error into `unknown,unknown`. Ownership of the
+         * buffer stays with the caller on both paths. */
+        *resp = ud.resp;
+        *resp_len = ud.resp_len;
         return -1;
     }
 
