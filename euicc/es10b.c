@@ -222,6 +222,27 @@ int es10x_parse_pir_on_error(struct es10b_load_bound_profile_package_result *res
         command.length != 1 || reason.length != 1 ||
         euicc_derutil_unpack_find_tag(&n_seq, 0x80, n_meta.value, n_meta.length) < 0 ||
         n_seq.length == 0 || n_seq.length > sizeof(long) || (n_seq.value[0] & 0x80)) return -1;
+
+    /* Validate the ErrorResult field set BEFORE any allocation, so a rejection
+     * cannot leak the ICCID buffer allocated below. command/reason are
+     * singletons with a 1-byte value: an unchecked duplicate can carry an
+     * oversized value into the int converter (undefined behaviour) and can
+     * silently override the validated first field. */
+    {
+        struct euicc_derutil_node scan;
+        int seen_command = 0, seen_reason = 0, count = 0;
+        scan.self.ptr = n_final.value;
+        scan.self.length = 0;
+        while (euicc_derutil_unpack_next(&scan, &scan, n_final.value, n_final.length) == 0) {
+            if (scan.tag == 0x80) {
+                if (seen_command++ || scan.length != 1) return -1;
+            } else if (scan.tag == 0x81) {
+                if (seen_reason++ || scan.length != 1) return -1;
+            }
+            count++;
+        }
+        if (count == 0 || seen_command != 1 || seen_reason != 1) return -1;
+    }
     if (euicc_derutil_unpack_find_tag(&n_seq, 0x80, n_meta.value, n_meta.length) == 0) {
         result->seqNumber =
             euicc_derutil_convert_bin2long(n_seq.value, n_seq.length);

@@ -85,6 +85,48 @@ int main(void) {
     check("no fabricated reason", (long)r.errorReason,
           (long)ES10B_ERROR_REASON_UNDEFINED);
 
+    /* Duplicate singleton fields must be rejected, not decoded.
+     *
+     * The independent review's reproducer: a valid first command/reason
+     * followed by an OVERSIZED duplicate command. The preflight validated only
+     * the first occurrence, so the duplicate reached the int converter — an
+     * unchecked length there is undefined behaviour — and could silently
+     * override the validated value. Recovery must decline the whole PIR and
+     * leave the owned result untouched. */
+    {
+        static const unsigned char dup_command[] = {
+            0xBF, 0x37, 0x21, 0xBF, 0x27, 0x1E, 0xBF, 0x2F, 0x06,
+            0x80, 0x01, 0x00, 0x5A, 0x01, 0x11,
+            0xA2, 0x13, 0xA1, 0x11,
+            0x80, 0x01, 0x05, 0x81, 0x01, 0x02,
+            0x80, 0x09, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x05,
+        };
+        static const unsigned char dup_reason[] = {
+            0xBF, 0x37, 0x21, 0xBF, 0x27, 0x1E, 0xBF, 0x2F, 0x06,
+            0x80, 0x01, 0x00, 0x5A, 0x01, 0x11,
+            0xA2, 0x13, 0xA1, 0x11,
+            0x80, 0x01, 0x05, 0x81, 0x01, 0x02,
+            0x81, 0x09, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x05,
+        };
+        reset_result(&r);
+        r.seqNumber = 77;
+        check("duplicate oversized command rejected",
+              es10x_parse_pir_on_error(&r, dup_command, sizeof(dup_command)), -1);
+        check("duplicate command preserves sequence", (long)r.seqNumber, 77);
+        check("duplicate command sets no commandId",
+              (long)r.bppCommandId, (long)ES10B_BPP_COMMAND_ID_UNDEFINED);
+        check("duplicate command sets no reason",
+              (long)r.errorReason, (long)ES10B_ERROR_REASON_UNDEFINED);
+
+        reset_result(&r);
+        r.seqNumber = 77;
+        check("duplicate oversized reason rejected",
+              es10x_parse_pir_on_error(&r, dup_reason, sizeof(dup_reason)), -1);
+        check("duplicate reason preserves sequence", (long)r.seqNumber, 77);
+        check("duplicate reason sets no reason",
+              (long)r.errorReason, (long)ES10B_ERROR_REASON_UNDEFINED);
+    }
+
     /* Every truncated prefix and malformed error child must be atomic. */
     for (unsigned n = 0; n < sizeof(pir_error); n++) {
         reset_result(&r);
