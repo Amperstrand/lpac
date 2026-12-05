@@ -1,0 +1,76 @@
+# AGENTS.md — Amperstrand/lpac
+
+## What this repo is
+
+This is a **temporary fork** of [lpac](https://github.com/estkme-group/lpac)
+maintained for **experimentation and hardware dogfooding** only. It exists so
+we can:
+
+- Test changes on real hardware (NR7101, GL-E750, MF286D class devices)
+- Dogfood fixes before proposing them upstream
+- Carry patches that are useful to us but not yet upstream-ready
+- Build custom artifacts (AT-only static ELF, driver .so bundles) for
+  /overlay-constrained OpenWrt targets
+
+## Operating rules (same as other Amperstrand projects)
+
+1. **All work stays in this repository.** We never push, PR, file issues,
+   comment, or star anything in the upstream repo (estkme-group/lpac) or any
+   other external repository. Upstreaming is a **human decision** made by the
+   owner after review — agents may draft the upstream proposal as a local
+   document but never submit it.
+
+2. **The fork is disposable.** When our patches land upstream, this fork
+   goes away. Do not build permanent infrastructure on top of it.
+
+3. **Patches that are proven on hardware** get a clear commit message with
+   the evidence (what was tested, on what hardware, what the result was).
+   Patches that are NOT hardware-proven are labeled as such.
+
+4. **The build scripts live in [Amperstrand/lpac-openwrt](https://github.com/Amperstrand/lpac-openwrt)**
+   (separate repo) — that repo handles the SDK setup, cross-compilation,
+   and artifact verification for the various targets we support.
+
+## Current patches carried on this fork (vs upstream)
+
+| Patch | Status | Purpose |
+|---|---|---|
+| TLS verification ON by default | hardware-proven | `LPAC_HTTP_SSL_VERIFY=0` opts out; `LPAC_HTTP_CURL_CAINFO` for trust store |
+| `LPAC_APDU_AT_TIMEOUT_MS` override | logic-tested, hardware-pending | Raises per-APDU deadline for BPP installs on tired cards |
+| `LPAC_DEBUG_ES10B=1` hex-dump | deployed (Felix proved on hardware) | Dumps raw card response before DER parsing — diagnoses "unknown,unknown" failures |
+| Default MSS 120→250 (PR #11) | deployed + mechanism-proven on bench NR7101 | SGP.22 §2.5.5: initial SBPP segment (typically 183 B) must fit one APDU; 120 split it → invalidSignature → "unknown,unknown" (estkme-group#474). 250 not 255: Windows PC/SC uint8 total-length truncation (estkme-group#473). Upstream candidate when owner decides |
+| PIR delivery after install (E6-F2) | implemented, spec-lab-evidenced | download.c processes the pending notifications post-install (§3.1.3.3 steps 7-12) |
+| PPR regime (E6-F3) | implemented, spec-lab-evidenced | es8p parses tag-'99' PprIds; the download flow: PPR1+operational-installed → reject; PPR present → RAT + consent |
+| CancelSession reason map (E5-F1) | implemented, spec-lab-evidenced | the failure class carries (user 0 / BPP-install 5 / other 127) per Table 33 |
+| SM-DP+ address verification (E6-F4) | implemented, spec-lab-evidenced | ServerSigned1's [3] vs the dialed address — the step-10 anti-redirection check |
+| TLS 1.2 floor + bounded retry (F4) | implemented, spec-lab-evidenced | CURLOPT_SSLVERSION TLSv1_2 + the 3-attempt transport retry |
+| Provisioning-profile gate (D2-F1) | implemented, spec-lab-evidenced | list hides them (--all shows); enable/disable/delete/nickname refuse without --force — SGP.22 3.2.4/2.4.5.2 |
+| CLA channel coding (A1-F1) | implemented, spec-lab-evidenced | channels 4-19 use the ISO 7816-4 5.4.1 further CLA (0xC0-0xCF family, Table 47's full set) — the wwand sim.uc reference coding |
+| IMEI Octet8 nibble exception (5f9ae28) | implemented, spec-lab-evidenced (E4-F1) | `euicc_hexutil_imei2bin()` — the §5.7.13 line-8674 IMEI exception (check digit high, F low); ICCID callers stay plain TBCD |
+| `--help` before euicc_init | deployed on bench unit | `lpac chip --help` no longer touches the card |
+| AT-only static ELF build | hardware-proven | Single binary, libc-only NEEDED — for /overlay-constrained targets |
+
+## Open defects (spec-anchored, not yet fixed)
+
+| Issue | Class | Spec anchor |
+|---|---|---|
+| #12 | mid-stream transport error discards accumulated response (early PIR from failed BPP install lost) | SGP.22 v2.2 §2.5.6 + estkme-group#474 fix-2 |
+| (conwrt #866) | unknown,unknown conflates unmapped-error with parse-failure | SGP.22 v2.2 §2.5.6 ErrorResult surfacing |
+
+## Build-script note (recurring)
+
+`build-lpac-openwrt-25.12.sh` checks out `LPAC_REF` **detached** — after any
+build, `git checkout aiexperimentalslop && git merge --ff-only <build-sha>`
+before pushing, or commits land on no branch (bit us twice on 2026-11-28).
+
+## External etiquette (hard rule)
+
+**Never interact with repositories outside the Amperstrand organization.**
+This includes:
+- No issues, PRs, comments, or reviews on estkme-group/lpac
+- No starring or watching external repos
+- No discussion posts on external forums referencing this fork
+- Research and referencing is fine; contributing is not
+
+If a fix is good enough for upstream, the OWNER decides when and how to
+propose it. Agents prepare the evidence, not the submission.

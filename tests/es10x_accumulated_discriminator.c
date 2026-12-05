@@ -48,7 +48,16 @@ static void f_close(struct euicc_ctx *ctx, uint8_t c) { (void)ctx; (void)c; }
 static int f_transmit(struct euicc_ctx *ctx, uint8_t **rx, uint32_t *rx_len,
                       const uint8_t *tx, uint32_t tx_len) {
     struct fake_state *st = (struct fake_state *)ctx->apdu.interface->userdata;
-    (void)tx; (void)tx_len;
+    unsigned offset = (unsigned)st->call * 250;
+    unsigned length = sizeof((unsigned char[600]){0}) - offset;
+    if (length > 250) length = 250;
+    check("APDU length", tx_len, 5 + length);
+    check("STORE DATA INS", tx[1], 0xE2);
+    check("fragment P1", tx[2], offset + length == 600 ? 0x91 : 0x11);
+    check("fragment P2", tx[3], st->call);
+    check("fragment Lc", tx[4], length);
+    for (unsigned i = 0; i < length && i + 5 < tx_len; i++)
+        if (tx[i + 5] != (uint8_t)((offset + i) % 251)) failures++;
     st->call++;
     if (st->call == 1) {
         /* euicc_apdu_transmit() reads the last two bytes as SW1/SW2 and
@@ -84,7 +93,8 @@ int main(void) {
     unsigned char req[600];
 
     memset(&ctx, 0, sizeof(ctx));
-    memset(req, 0x5A, sizeof(req));
+    for (unsigned i = 0; i < sizeof(req); i++) req[i] = (uint8_t)(i % 251);
+    ctx.es10x_mss = 250;
     iface.userdata = &st;
     ctx.apdu.interface = &iface;
     ctx.apdu.log_fp = NULL;
@@ -94,6 +104,7 @@ int main(void) {
     printf("calls=%d rc=%d resp=%s resp_len=%u\n",
            st.call, rc, resp ? "non-NULL" : "NULL", resp_len);
 
+    check("two advancing fragments attempted", st.call, 2);
     check("transport failure was reported", rc, -1);
     /* The regression, in one assertion. */
     check("accumulated buffer survived the error", resp != NULL, 1);

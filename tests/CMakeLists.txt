@@ -20,8 +20,12 @@ target_link_libraries(libeuicc-tests PRIVATE euicc euicc-internal Criterion::Cri
 add_test(NAME libeuicc-tests COMMAND libeuicc-tests)
 
 
-add_executable(es10b-pir-tests es10b_pir_test.c)
+add_executable(es10b-pir-tests es10b_pir_standalone.c)
 target_compile_options(es10b-pir-tests PRIVATE -Wall -Wextra -Wconversion)
 target_link_libraries(es10b-pir-tests PRIVATE euicc euicc-internal Criterion::Criterion)
 
 add_test(NAME es10b-pir-tests COMMAND es10b-pir-tests)
+
+add_executable(es10x-accumulated-tests es10x_accumulated_discriminator.c)
+target_link_libraries(es10x-accumulated-tests PRIVATE euicc euicc-internal)
+add_test(NAME es10x-accumulated-tests COMMAND es10x-accumulated-tests)

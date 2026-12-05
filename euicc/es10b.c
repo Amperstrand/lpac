@@ -277,6 +277,19 @@ static int es10b_load_bound_profile_package_tx(struct euicc_ctx *ctx,
         goto err;
     }
 
+    /* #866/#868 diagnostic: hex-dump the raw ES10b response before parsing,
+     * so "unknown,unknown" failures are diagnosable. Enable with
+     * LPAC_DEBUG_ES10B=1 — the raw card reply (SW, tags, error codes)
+     * is printed to stderr before the DER decoder runs. */
+    if (getenv("LPAC_DEBUG_ES10B")) {
+        fprintf(stderr, "ES10B raw response (%u bytes): ", resplen);
+        for (unsigned i = 0; i < resplen && i < 256; i++) {
+            fprintf(stderr, "%02X", respbuf[i]);
+        }
+        if (resplen > 256) fprintf(stderr, "…(%u more)", resplen - 256);
+        fprintf(stderr, "\n");
+    }
+
     if (resplen > 0) {
         struct euicc_derutil_node tmpnode, n_notificationMetadata, n_sequenceNumber, n_iccid, n_finalResult;
 
@@ -614,7 +627,8 @@ int es10b_authenticate_server_r(struct euicc_ctx *ctx, uint8_t **transaction_id,
     uint8_t *serverSigned1 = NULL, *serverSignature1 = NULL, *euiccCiPKIdToBeUsed = NULL, *serverCertificate = NULL;
     int serverSigned1_len, serverSignature1_len, euiccCiPKIdToBeUsed_len, serverCertificate_len;
     struct euicc_derutil_node n_request, n_serverSigned1, n_transactionId, n_serverSignature1, n_euiccCiPKIdToBeUsed,
-        n_serverCertificate, n_CtxParams1, n_matchingId, n_deviceInfo, n_tac, n_deviceCapabilities, n_imei;
+        n_serverCertificate, n_CtxParams1, n_matchingId, n_deviceInfo, n_tac, n_deviceCapabilities, n_imei,
+        n_serverAddress;
 
     *transaction_id = NULL;
     *transaction_id_len = 0;
@@ -676,6 +690,20 @@ int es10b_authenticate_server_r(struct euicc_ctx *ctx, uint8_t **transaction_id,
         goto err;
     }
 
+    /* SGP.22 v2.2 §3.1.2 step 10 bullet 2 (spec-lab E6-F4): "The LPAd
+     * SHALL: ... verify that the SM-XX Address returned by the SM-DP+
+     * matches the one in the Activate Code" — the anti-redirection check.
+     * The address rides ServerSigned1's [3] (UTF8String). */
+    if (euicc_derutil_unpack_find_tag(&n_serverAddress, 0x83, n_serverSigned1.value, n_serverSigned1.length) == 0) {
+        const char *dialed = ctx->http.server_address;
+        if (dialed && n_serverAddress.length > 0) {
+            size_t cmp_len = strlen(dialed);
+            if (n_serverAddress.length != cmp_len || memcmp(n_serverAddress.value, dialed, cmp_len) != 0) {
+                goto err;
+            }
+        }
+    }
+
     if (euicc_derutil_unpack_find_tag(&n_serverSignature1, 0x5F37, serverSignature1, serverSignature1_len) < 0) {
         goto err;
     }
@@ -713,7 +741,7 @@ int es10b_authenticate_server_r(struct euicc_ctx *ctx, uint8_t **transaction_id,
     if (param_user->imei) {
         int imei_len;
 
-        imei_len = euicc_hexutil_gsmbcd2bin(imei, sizeof(imei), param_user->imei, 0);
+        imei_len = euicc_hexutil_imei2bin(imei, sizeof(imei), param_user->imei);
         if (imei_len < 0) {
             goto err;
         }

@@ -1,4 +1,5 @@
 #include "download.h"
+#include "../notification/notification_common.h"
 #include "main.h"
 
 #include <euicc/es10a.h>
@@ -257,6 +258,50 @@ static int applet_main(int argc, char **argv) {
             goto err;
         }
 
+        /* SGP.22 v2.2 3.1.3 steps 7a-7c + step 8 (spec-lab E6-F3): the PPR
+         * regime. PPR1 + an installed operational profile → download
+         * rejection (pprNotAllowed). Other PPRs → fetch the RAT; the
+         * un-modelable consent arm degrades to an explicit operator prompt
+         * (this is an operator CLI, not an end-user LUI). */
+        if (profile_metadata->pprIds[0] != 0 || profile_metadata->pprIds[1] != 0) {
+            int ppr1 = (profile_metadata->pprIds[0] & 0x80) != 0; /* first bit of PprIds */
+            if (ppr1) {
+                struct es10c_profile_info_list *installed = NULL;
+                int operational_installed = 0;
+                if (es10c_get_profiles_info(&euicc_ctx, &installed) == 0) {
+                    for (struct es10c_profile_info_list *q = installed; q; q = q->next) {
+                        if (q->profileClass == ES10C_PROFILE_CLASS_OPERATIONAL) {
+                            operational_installed = 1;
+                            break;
+                        }
+                    }
+                    es10c_profile_info_list_free_all(installed);
+                }
+                if (operational_installed) {
+                    error_function_name = "ppr_not_allowed";
+                    error_detail = strdup("PPR1 with an installed operational profile (SGP.22 3.1.3 step 7c)");
+                    goto err;
+                }
+            }
+            /* step 7b: fetch the RAT (the policy table) for the record */
+            {
+                struct es10b_rat *rat = NULL;
+                if (es10b_get_rat(&euicc_ctx, &rat) == 0 && rat) {
+                    fprintf(stderr, "PPR present (pprIds=%02X%02X); the card's Rules Authorisation Table governs them\n",
+                            profile_metadata->pprIds[0], profile_metadata->pprIds[1]);
+                }
+            }
+            printf("Install this profile with its Policy Rules? [y/N] ");
+            fflush(stdout);
+            int c = getchar();
+            if (c != 'y' && c != 'Y') {
+                error_function_name = "cancelled";
+                error_detail = NULL;
+                cancelled = 1;
+                goto err;
+            }
+        }
+
         jmetadata = cJSON_CreateObject();
 
         cJSON_AddStringOrNullToObject(jmetadata, "iccid", profile_metadata->iccid);
@@ -319,13 +364,65 @@ static int applet_main(int argc, char **argv) {
 
     jprint_success(build_download_result_json(&download_result));
 
+    /* SGP.22 v2.2 §3.1.3.3 steps 7-12 (spec-lab E6-F2): after a successful
+     * install, the LPA SHALL deliver the Profile Installation Result —
+     * ES9+.HandleNotification, then ES10b.RemoveNotificationFromList once
+     * the SM-DP+ has acknowledged. The pair was previously reachable only
+     * via the separate "notification process" command. */
+    {
+        _cleanup_es10b_notification_metadata_list_ struct es10b_notification_metadata_list *notifications = NULL,
+                                                                                                   *rptr = NULL;
+        jprint_progress("es10b_list_notification", smdp);
+        if (es10b_list_notification(&euicc_ctx, &notifications) == 0) {
+            rptr = notifications;
+            while (rptr) {
+                _cleanup_(es10b_pending_notification_free) struct es10b_pending_notification notification = {0};
+                char str_seq[11];
+                int keep = 0;
+                snprintf(str_seq, sizeof(str_seq), "%u", (uint32_t)rptr->seqNumber);
+
+                if (es10b_retrieve_notifications_list(&euicc_ctx, &notification, rptr->seqNumber) == 0 &&
+                    notification.notificationAddress) {
+                    char *addr = notification_strstrip(notification.notificationAddress);
+                    if (addr && *addr) {
+                        const char *saved = euicc_ctx.http.server_address;
+                        euicc_ctx.http.server_address = addr;
+                        if (es9p_handle_notification(&euicc_ctx, notification.b64_PendingNotification) == 0) {
+                            if (es10b_remove_notification_from_list(&euicc_ctx, rptr->seqNumber) == 0) {
+                                keep = 1; /* delivered + removed */
+                            }
+                        }
+                        euicc_ctx.http.server_address = saved;
+                    }
+                }
+                if (!keep) {
+                    fprintf(stderr, "notification %s not delivered (will remain on the card; process manually)\n", str_seq);
+                }
+                rptr = rptr->next;
+            }
+        }
+    }
+
     fret = 0;
     goto exit;
 
 err:
     fret = -1;
-    jprint_progress("es10b_cancel_session", smdp);
-    es10b_cancel_session(&euicc_ctx, ES10B_CANCEL_SESSION_REASON_ENDUSERREJECTION);
+    /* SGP.22 v2.2 §3.1.3.1 steps 8-10 + Table 33 (spec-lab E5-F1): the
+     * cancel REASON SHALL carry the failure class — endUserRejection(0)
+     * only for the user's own rejection, loadBppExecutionError(5) when
+     * the BPP install failed, undefinedReason(127) for any other error.
+     * The old code sent 0 for every failure. */
+    {
+        enum es10b_cancel_session_reason reason = ES10B_CANCEL_SESSION_REASON_UNDEFINED;
+        if (cancelled) {
+            reason = ES10B_CANCEL_SESSION_REASON_ENDUSERREJECTION;
+        } else if (error_function_name && strcmp(error_function_name, "es10b_load_bound_profile_package") == 0) {
+            reason = ES10B_CANCEL_SESSION_REASON_LOADBPPEXECUTIONERROR;
+        }
+        jprint_progress("es10b_cancel_session", smdp);
+        es10b_cancel_session(&euicc_ctx, reason);
+    }
     jprint_progress("es9p_cancel_session", smdp);
     es9p_cancel_session(&euicc_ctx);
     if (!cancelled) {
