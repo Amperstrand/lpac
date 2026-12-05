@@ -45,6 +45,7 @@ static int es10x_transmit_iter(struct euicc_ctx *ctx, struct apdu_request *req, 
     do {
         if (response.length > 0) {
             if (callback(&response, userdata) < 0) {
+                euicc_apdu_response_free(&response);
                 return -1;
             }
         }

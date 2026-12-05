@@ -84,6 +84,12 @@ static struct euicc_apdu_interface iface = {
     .userdata = NULL,
 };
 
+static int reject_response(struct apdu_response *response, void *userdata) {
+    (void)response;
+    (void)userdata;
+    return -1;
+}
+
 int main(void) {
     struct euicc_ctx ctx;
     struct fake_state st = {0};
@@ -119,6 +125,9 @@ int main(void) {
         failures++;
     }
     free(resp);
+    st.call = 0;
+    check("callback failure reported", es10x_command_iter(&ctx, req, sizeof(req), reject_response, NULL), -1);
+    check("callback failure stops fragments", st.call, 1);
 
     printf("\n%s (%d failure%s)\n", failures ? "FAILED" : "PASSED",
            failures, failures == 1 ? "" : "s");

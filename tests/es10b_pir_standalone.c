@@ -85,10 +85,42 @@ int main(void) {
     check("no fabricated reason", (long)r.errorReason,
           (long)ES10B_ERROR_REASON_UNDEFINED);
 
+    /* Every truncated prefix and malformed error child must be atomic. */
+    for (unsigned n = 0; n < sizeof(pir_error); n++) {
+        reset_result(&r);
+        r.seqNumber = 77;
+        check("truncated PIR rejected", es10x_parse_pir_on_error(&r, pir_error, n), -1);
+        check("truncation preserves sequence", (long)r.seqNumber, 77);
+        check("truncation preserves ICCID", r.iccid == NULL, 1);
+    }
+    /* Rejecting malformed input must preserve an already-owned result too. */
+    reset_result(&r);
+    r.iccid = malloc(4);
+    memcpy(r.iccid, "old", 4);
+    char *old_iccid = r.iccid;
+    r.seqNumber = 77;
+    r.bppCommandId = ES10B_BPP_COMMAND_ID_CONFIGURE_ISDP;
+    r.errorReason = ES10B_ERROR_REASON_INVALID_SIGNATURE;
+    check("existing result rejection", es10x_parse_pir_on_error(&r, junk, sizeof(junk)), -1);
+    check("existing ICCID pointer preserved", r.iccid == old_iccid, 1);
+    check("existing ICCID content preserved", strcmp(r.iccid, "old"), 0);
+    check("existing command preserved", r.bppCommandId, ES10B_BPP_COMMAND_ID_CONFIGURE_ISDP);
+    check("existing reason preserved", r.errorReason, ES10B_ERROR_REASON_INVALID_SIGNATURE);
+    free(r.iccid);
+    unsigned char malformed[sizeof(pir_error)];
+    memcpy(malformed, pir_error, sizeof(malformed));
+    malformed[sizeof(malformed) - 2] = 2; /* reason value exceeds parent */
+    reset_result(&r);
+    r.seqNumber = 77;
+    check("malformed child rejected", es10x_parse_pir_on_error(&r, malformed, sizeof(malformed)), -1);
+    check("malformed child preserves sequence", (long)r.seqNumber, 77);
+    check("malformed child preserves ICCID", r.iccid == NULL, 1);
+    free(r.iccid);
+
     /* 3. Success PIR must not become a fake error. */
     reset_result(&r);
-    check("success PIR parses", es10x_parse_pir_on_error(&r, pir_success,
-                                                         sizeof(pir_success)), 0);
+    check("success PIR is not error recovery", es10x_parse_pir_on_error(&r, pir_success,
+                                                         sizeof(pir_success)), -1);
     check("success PIR sets no error", (long)r.errorReason,
           (long)ES10B_ERROR_REASON_UNDEFINED);
     free(r.iccid);
