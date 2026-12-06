@@ -26,25 +26,18 @@ conformant; the lowercase form is only accepted by tolerant implementations.
 
 Affected modems reported so far (all Qualcomm-based):
 
-| Module | Uppercase by default | Report |
-| --- | --- | --- |
-| Sierra Wireless EM7565 | no | <https://gerrit.osmocom.org/c/pySim/+/24023>: `AT+CSIM=14,"00a40004023F00"` → `ERROR`, uppercased → `+CSIM: 4,"612F"` (fix merged in pySim since 2021) |
-| Foxconn T99W696 | no | <https://github.com/estkme-group/lpac/issues/428> |
-| Quectel RG502Q-EA | yes | <https://github.com/estkme-group/lpac/pull/466>: same failure signature, wire-captured for both cases; with uppercase payloads a complete SGP.22 profile download ran over `AT+CSIM` in ~24 s |
+| Module | Report |
+| --- | --- |
+| Sierra Wireless EM7565 | <https://gerrit.osmocom.org/c/pySim/+/24023>: `AT+CSIM=14,"00a40004023F00"` → `ERROR`, uppercased → `+CSIM: 4,"612F"` |
+| Foxconn T99W696 | <https://github.com/estkme-group/lpac/issues/428> |
+| Quectel RG502Q-EA | <https://github.com/estkme-group/lpac/pull/466>: same failure signature, wire-captured for both cases; with uppercase payloads a complete SGP.22 profile download ran over `AT+CSIM` in ~24 s |
 
-Solution: nothing to configure for a module marked *yes* above. When the
-`at` or `at_csim` backend opens the connection it asks the modem for its
-model identity (`AT+CGMM`, read-only) and looks it up in a small table
-(`at_hex_case_quirks` in `driver/apdu/at_quirks.c`); a match gets uppercase
-payloads. For the other affected modems set `LPAC_APDU_AT_HEX=upper` (the
-value is case-insensitive). The variable always wins over the table, in both
-directions: `LPAC_APDU_AT_HEX=lower` gets lowercase payloads on a listed
-modem. With `LPAC_APDU_AT_DEBUG=1` the driver logs the model it saw and
-which rule decided.
+Solution: nothing to configure. The `at` and `at_csim` backends send these
+strings in uppercase, which every modem above accepts. pySim took the same
+route in 2021 (gerrit 24023, commit `8e15c18`): it upper-cases every PDU,
+unconditionally. If a modem ever turns up that rejects the uppercase form,
+`LPAC_APDU_AT_HEX=lower` restores the lowercase encoding lpac used before.
+The value is case-insensitive; with `LPAC_APDU_AT_DEBUG=1` the driver logs
+the case it uses and whether the variable decided it.
 
-To get a module into the table, its exact `AT+CGMM` response and a wire
-capture of both cases are needed — please open an issue with both.
-
-No modem that requires the lowercase form has been documented so far, but
-unlisted modems keep the `lower` default since neither case is mandated for
-the TE.
+No modem that requires the lowercase form has been documented so far.

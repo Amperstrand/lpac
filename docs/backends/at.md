@@ -53,5 +53,5 @@ Use the [AT+CSIM][unmanaged] command for APDU transmission.
 - `LPAC_APDU_AT_DEBUG`: enable debug output for AT APDU backend. \
   ([boolean](types.md#boolean-type), default: `false`)
 - `LPAC_APDU_AT_HEX`: specify the letter case of hexadecimal strings sent within AT commands (`upper` or `lower`, case-insensitive). \
-  It overrides the per-modem default: modems listed in [Device-specific Caveats](../DEVICE-SPECIFIC-CAVEATS.md) get `upper` automatically, identified by their `AT+CGMM` model identity. \
-  ([string](types.md#string-type), default: `upper` for the listed modems, `lower` otherwise)
+  `upper` is the default: it is the form every example in ETSI TS 127 007 uses, and some modems answer `ERROR` to the lowercase form (see [Device-specific Caveats](../DEVICE-SPECIFIC-CAVEATS.md)). \
+  ([string](types.md#string-type), default: `upper`)
