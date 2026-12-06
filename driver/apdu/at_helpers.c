@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "at_helpers.h"
+#include "at_quirks.h"
 
 #include <lpac/utils.h>
 #include <unistd.h>
@@ -28,15 +29,60 @@ inline void at_warning_message(void) {
 // with uppercase digits only. Most modems accept either case, but some modems
 // (e.g. Sierra EM7565, Foxconn T99W696, Quectel RG502Q-EA) reject lowercase
 // payloads with a bare ERROR. See docs/DEVICE-SPECIFIC-CAVEATS.md.
-void at_apply_hex_case(char *hex) {
-    static const char upper[] = "UPPER";
-    const char *mode = getenv_or_default(ENV_AT_HEX, "LOWER");
+//
+// LPAC_APDU_AT_HEX decides the case; when it is not set, the model identity
+// reported by the modem (AT+CGMM) is looked up in the quirk table, and modems
+// without a registered quirk get the lowercase form.
+static char *at_model_query(struct at_userdata *userdata) {
+    char *model = NULL;
 
-    for (size_t i = 0; i < sizeof(upper); i++) {
-        if (toupper((unsigned char)mode[i]) != upper[i]) {
-            return;
-        }
+    at_emit_command(userdata, "AT+CGMM");
+    // An empty prefix makes at_expect() keep the last line before OK, so both response shapes
+    // allowed by ETSI TS 127 007 ("<model>" and "+CGMM: <model>") are captured.
+    if (at_expect(userdata, &model, "") != 0 || model == NULL)
+        return NULL;
+
+    at_model_normalize(model);
+    if (model[0] == '\0') {
+        free(model);
+        return NULL;
     }
+    return model;
+}
+
+void at_hex_case_resolve(struct at_userdata *userdata) {
+    const char *env_value = getenv(ENV_AT_HEX);
+    if (env_value != NULL && env_value[0] != '\0' && at_hex_case_parse(env_value) < 0) {
+        fprintf(stderr, "WARNING: Invalid value '%s' for environment variable '%s', falling back to default\n",
+                env_value, ENV_AT_HEX);
+        env_value = NULL;
+    }
+
+    // The modem is only asked when the user did not decide.
+    _cleanup_free_ char *model = NULL;
+    if (at_hex_case_parse(env_value) < 0)
+        model = at_model_query(userdata);
+
+    int source = AT_HEX_CASE_SOURCE_DEFAULT;
+    userdata->hex_case = at_hex_case_select(env_value, model, &source);
+
+    if (getenv_or_default(ENV_AT_DEBUG, (bool)false)) {
+        const char *reason = "default";
+        if (source == AT_HEX_CASE_SOURCE_ENV)
+            reason = ENV_AT_HEX;
+        else if (source == AT_HEX_CASE_SOURCE_MODEM)
+            reason = "quirk";
+
+        char line[256];
+        snprintf(line, sizeof(line), "hex payload case: %s (%s, model %s)", at_hex_case_name(userdata->hex_case),
+                 reason, model != NULL ? model : "unknown");
+        AT_DEBUG("HEX", line);
+    }
+}
+
+void at_apply_hex_case(struct at_userdata *userdata, char *hex) {
+    if (userdata->hex_case != AT_HEX_CASE_UPPER)
+        return;
 
     for (char *p = hex; *p != '\0'; p++) {
         if (*p >= 'a' && *p <= 'f') {

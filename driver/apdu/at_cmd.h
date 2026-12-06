@@ -28,6 +28,9 @@ struct at_userdata {
 
     char **channels;
 
+    // AT_HEX_CASE_*; resolved once per connection by at_hex_case_resolve()
+    int hex_case;
+
     struct timespec wall;
 };
 
