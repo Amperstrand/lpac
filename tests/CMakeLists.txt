@@ -11,6 +11,13 @@ if (NOT LPAC_BUILD_LIBEUICC_ONLY)
 
     add_test(NAME lpac-utils-tests COMMAND lpac-utils-tests)
     add_test(NAME lpac-tests COMMAND lpac-tests)
+
+    # Amperstrand/lpac#24: "+CME ERROR" and "+CMS ERROR" are final results.
+    # at_process_line is static, so at_cmd_unix.c is compiled INTO the test.
+    add_executable(at-final-result-tests at_final_result.c)
+    target_compile_options(at-final-result-tests PRIVATE -Wall -Wextra -Wconversion)
+    target_link_libraries(at-final-result-tests PRIVATE lpac-utils Criterion::Criterion)
+    add_test(NAME at-final-result-tests COMMAND at-final-result-tests)
 endif ()
 
 add_executable(libeuicc-tests libeuicc_test.c)

@@ -93,6 +93,16 @@ static int at_process_line(struct at_userdata *userdata, char *line, size_t line
         *result = 0;
         return 0;
     }
+    /* +CME ERROR and +CMS ERROR are final results too (ETSI TS 127 007: "equivalent to
+     * ERROR"). Read as a line of data, the command is never ended: it waits out its whole
+     * deadline and is reported as a timeout (Amperstrand/lpac#24). */
+    if (strncmp(line, "+CME ERROR", strlen("+CME ERROR")) == 0 ||
+        strncmp(line, "+CMS ERROR", strlen("+CMS ERROR")) == 0) {
+        fprintf(stderr, "AT final result: %s\n", line);
+        snprintf(userdata->last_error, sizeof(userdata->last_error), "modem final result: %s", line);
+        *result = -1;
+        return 0;
+    }
 
     if (expected && strncmp(line, expected, strlen(expected)) == 0) {
         free(*found_response_data);
