@@ -11,6 +11,13 @@ if (NOT LPAC_BUILD_LIBEUICC_ONLY)
 
     add_test(NAME lpac-utils-tests COMMAND lpac-utils-tests)
     add_test(NAME lpac-tests COMMAND lpac-tests)
+
+    add_executable(lpac-at-quirks-tests at_quirks_test.c ${CMAKE_CURRENT_SOURCE_DIR}/../driver/apdu/at_quirks.c)
+    target_include_directories(lpac-at-quirks-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../driver/apdu)
+    target_compile_options(lpac-at-quirks-tests PRIVATE -Wall -Wextra -Wconversion)
+    target_link_libraries(lpac-at-quirks-tests PRIVATE Criterion::Criterion)
+
+    add_test(NAME lpac-at-quirks-tests COMMAND lpac-at-quirks-tests)
 endif ()
 
 add_executable(libeuicc-tests libeuicc_test.c)
