@@ -66,6 +66,9 @@ struct at_userdata {
     // diagnosable without a wire capture.
     char last_error[192];
 
+    // AT_HEX_CASE_*; resolved once per connection by at_hex_case_resolve()
+    int hex_case;
+
     struct timespec wall;
 };
 

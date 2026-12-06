@@ -28,12 +28,16 @@ Affected modems reported so far (all Qualcomm-based):
 
 | Module | Report |
 | --- | --- |
-| Sierra Wireless EM7565 | <https://gerrit.osmocom.org/c/pySim/+/24023>: `AT+CSIM=14,"00a40004023F00"` → `ERROR`, uppercased → `+CSIM: 4,"612F"` (fix merged in pySim since 2021) |
+| Sierra Wireless EM7565 | <https://gerrit.osmocom.org/c/pySim/+/24023>: `AT+CSIM=14,"00a40004023F00"` → `ERROR`, uppercased → `+CSIM: 4,"612F"` |
 | Foxconn T99W696 | <https://github.com/estkme-group/lpac/issues/428> |
 | Quectel RG502Q-EA | <https://github.com/estkme-group/lpac/pull/466>: same failure signature, wire-captured for both cases; with uppercase payloads a complete SGP.22 profile download ran over `AT+CSIM` in ~24 s |
 
-Solution: set `LPAC_APDU_AT_HEX=UPPER` when using the `at` or `at_csim`
-backend on these modems.
+Solution: nothing to configure. The `at` and `at_csim` backends send these
+strings in uppercase, which every modem above accepts. pySim took the same
+route in 2021 (gerrit 24023, commit `8e15c18`): it upper-cases every PDU,
+unconditionally. If a modem ever turns up that rejects the uppercase form,
+`LPAC_APDU_AT_HEX=lower` restores the lowercase encoding lpac used before.
+The value is case-insensitive; with `LPAC_APDU_AT_DEBUG=1` the driver logs
+the case it uses and whether the variable decided it.
 
-No modem that requires the lowercase form has been documented so far, but the
-default stays `LOWER` since neither case is mandated for the TE.
+No modem that requires the lowercase form has been documented so far.
