@@ -35,7 +35,7 @@ we can:
 
 | Patch | Status | Purpose |
 |---|---|---|
-| TLS verification ON by default | hardware-proven | `LPAC_HTTP_SSL_VERIFY=0` opts out; `LPAC_HTTP_CURL_CAINFO` for trust store |
+| TLS verification ON by default | hardware-proven | On top of upstream #452: the curl backend verifies unless `LPAC_HTTP_SSL_VERIFY` is falsy; the trust store is `LPAC_HTTP_TRUST_STORE`, and `LPAC_HTTP_CURL_CAINFO` is still read as its older name |
 | `LPAC_APDU_AT_TIMEOUT_MS` override | logic-tested, hardware-pending | Raises per-APDU deadline for BPP installs on tired cards |
 | `LPAC_DEBUG_ES10B=1` hex-dump | deployed (Felix proved on hardware) | Dumps raw card response before DER parsing — diagnoses "unknown,unknown" failures |
 | Default MSS 120→250 (PR #11) | deployed + mechanism-proven on bench NR7101 | SGP.22 §2.5.5: initial SBPP segment (typically 183 B) must fit one APDU; 120 split it → invalidSignature → "unknown,unknown" (estkme-group#474). 250 not 255: Windows PC/SC uint8 total-length truncation (estkme-group#473). Upstream candidate when owner decides |
